@@ -187,6 +187,8 @@ class NodeEngineService : Service() {
     // destroyed and recreated, Node is still running on its background thread.
     if (nodeAlreadyStarted) {
       appendLog("Node.js already running (service recreated) — reconnecting")
+      // Re-bind network — the previous binding is lost after freeze/destroy
+      bindToDefaultNetwork()
       nodeThread = nodeThreadRef
       // Just re-poll to update status
       startHealthPoller()
