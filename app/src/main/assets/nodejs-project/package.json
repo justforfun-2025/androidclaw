@@ -1,0 +1,10 @@
+{
+  "name": "androidclaw-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Embedded Node.js gateway for AndroidClaw",
+  "main": "main.js",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

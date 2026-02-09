@@ -1,0 +1,27 @@
+# Gradle
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+
+# IDE
+.idea/
+
+# Node
+node_modules/
+app/src/main/assets/nodejs-project/node_modules/
+app/src/main/assets/nodejs-project/package-lock.json
+
+# Generated bundle
+app/src/main/assets/nodejs-project/gateway-bundle.js
+
+# nodejs-mobile prebuilt binaries (large, downloaded separately)
+app/libnode/bin/
+app/libnode/include/
+
+# Upstream repo (separate clone)
+upstream/
+
+# OS
+.DS_Store
