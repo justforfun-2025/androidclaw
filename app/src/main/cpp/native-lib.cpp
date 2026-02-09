@@ -2,13 +2,90 @@
 #include <string>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
+#include <pthread.h>
 #include <android/log.h>
 
 #include "node.h"
 
 #define LOG_TAG "NodeEngine"
+#define LOG_TAG_NODEJS "nodejs"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+struct PipeThreadArgs {
+  int fd;
+  int prio;
+};
+
+/**
+ * Redirect a file descriptor (stdout or stderr) to Android logcat.
+ * Reads line-by-line and logs each line with the given priority.
+ */
+static void *logcat_pipe_thread(void *arg) {
+  PipeThreadArgs args = *((PipeThreadArgs *)arg);
+  free(arg);
+
+  char buf[4096];
+  ssize_t nread;
+  std::string line;
+
+  while ((nread = read(args.fd, buf, sizeof(buf) - 1)) > 0) {
+    buf[nread] = '\0';
+    line += buf;
+
+    // Flush complete lines
+    size_t pos;
+    while ((pos = line.find('\n')) != std::string::npos) {
+      std::string msg = line.substr(0, pos);
+      if (!msg.empty()) {
+        __android_log_print(args.prio, LOG_TAG_NODEJS, "%s", msg.c_str());
+      }
+      line = line.substr(pos + 1);
+    }
+  }
+
+  // Flush any remaining partial line
+  if (!line.empty()) {
+    __android_log_print(args.prio, LOG_TAG_NODEJS, "%s", line.c_str());
+  }
+
+  return nullptr;
+}
+
+/**
+ * Set up pipes so that stdout and stderr go to logcat.
+ * Must be called before node::Start().
+ */
+static void redirect_stdio_to_logcat() {
+  // --- stdout ---
+  int stdout_pipe[2];
+  if (pipe(stdout_pipe) == 0) {
+    dup2(stdout_pipe[1], STDOUT_FILENO);
+    close(stdout_pipe[1]);
+
+    auto *args = (PipeThreadArgs *)malloc(sizeof(PipeThreadArgs));
+    args->fd = stdout_pipe[0];
+    args->prio = ANDROID_LOG_INFO;
+    pthread_t tid;
+    pthread_create(&tid, nullptr, logcat_pipe_thread, args);
+    pthread_detach(tid);
+  }
+
+  // --- stderr ---
+  int stderr_pipe[2];
+  if (pipe(stderr_pipe) == 0) {
+    dup2(stderr_pipe[1], STDERR_FILENO);
+    close(stderr_pipe[1]);
+
+    auto *args = (PipeThreadArgs *)malloc(sizeof(PipeThreadArgs));
+    args->fd = stderr_pipe[0];
+    args->prio = ANDROID_LOG_ERROR;
+    pthread_t tid;
+    pthread_create(&tid, nullptr, logcat_pipe_thread, args);
+    pthread_detach(tid);
+  }
+}
 
 extern "C" {
 
@@ -64,6 +141,9 @@ Java_ai_openclaw_androidclaw_NodeEngineService_startNodeWithArguments(
   }
 
   LOGI("Starting Node.js with %d arguments", argc);
+
+  // Redirect stdout/stderr to logcat before starting Node
+  redirect_stdio_to_logcat();
 
   // node::Start() blocks until the Node.js event loop exits.
   int result = node::Start(argc, argv);

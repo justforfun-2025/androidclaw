@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "AndroidClaw build tooling",
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

@@ -69,12 +69,22 @@ kotlin {
   }
 }
 
+tasks.register<Exec>("bundleGateway") {
+  workingDir = rootProject.projectDir
+  commandLine("node", "scripts/bundle-gateway.mjs")
+  // Re-run when bundle script or upstream source changes
+  inputs.dir(rootProject.file("scripts"))
+  inputs.dir(rootProject.file("upstream/src"))
+  outputs.file("src/main/assets/nodejs-project/gateway-bundle.js")
+}
+
 tasks.register<Exec>("installNodeModules") {
   workingDir = file("src/main/assets/nodejs-project")
   commandLine("npm", "install", "--production")
   // Only run if package.json exists and node_modules is missing or outdated
   inputs.file("src/main/assets/nodejs-project/package.json")
   outputs.dir("src/main/assets/nodejs-project/node_modules")
+  dependsOn("bundleGateway")
 }
 
 tasks.named("preBuild") {

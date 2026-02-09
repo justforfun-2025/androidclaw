@@ -53,6 +53,11 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
+    // Check if API key already exists on disk
+    val keyFile = java.io.File(filesDir, ".openclaw/api-key")
+    val hasKey = keyFile.exists() && keyFile.readText().trim().isNotEmpty()
+    serviceState.value = serviceState.value.copy(apiKeyConfigured = hasKey)
+
     setContent {
       MaterialTheme {
         val state by serviceState.collectAsState()
@@ -60,6 +65,7 @@ class MainActivity : ComponentActivity() {
           state = state,
           onStart = ::onStartClicked,
           onStop = ::stopGateway,
+          onSaveApiKey = ::saveApiKey,
         )
       }
     }
@@ -105,7 +111,21 @@ class MainActivity : ComponentActivity() {
 
   private fun stopGateway() {
     NodeEngineService.stop(this)
-    serviceState.value = NodeEngineService.GatewayState()
+    serviceState.value = NodeEngineService.GatewayState(
+      apiKeyConfigured = serviceState.value.apiKeyConfigured,
+    )
+  }
+
+  private fun saveApiKey(key: String) {
+    if (service != null) {
+      service?.saveApiKey(key)
+    } else {
+      // Service not bound — write the file directly so it's available on next start
+      val keyFile = java.io.File(filesDir, ".openclaw/api-key")
+      keyFile.parentFile?.mkdirs()
+      keyFile.writeText(key.trim())
+      serviceState.value = serviceState.value.copy(apiKeyConfigured = key.trim().isNotEmpty())
+    }
   }
 
   private fun observeServiceState() {

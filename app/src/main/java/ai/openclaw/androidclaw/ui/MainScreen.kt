@@ -21,16 +21,22 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.openclaw.androidclaw.NodeEngineService.GatewayState
@@ -41,6 +47,7 @@ fun MainScreen(
   state: GatewayState,
   onStart: () -> Unit,
   onStop: () -> Unit,
+  onSaveApiKey: (String) -> Unit = {},
 ) {
   Surface(
     modifier = Modifier.fillMaxSize(),
@@ -69,6 +76,14 @@ fun MainScreen(
 
       // Status card
       StatusCard(state)
+
+      Spacer(modifier = Modifier.height(16.dp))
+
+      // API key section
+      ApiKeySection(
+        apiKeyConfigured = state.apiKeyConfigured,
+        onSaveApiKey = onSaveApiKey,
+      )
 
       Spacer(modifier = Modifier.height(16.dp))
 
@@ -116,6 +131,65 @@ fun MainScreen(
         logs = state.logs,
         modifier = Modifier.weight(1f),
       )
+    }
+  }
+}
+
+@Composable
+private fun ApiKeySection(
+  apiKeyConfigured: Boolean,
+  onSaveApiKey: (String) -> Unit,
+) {
+  var keyText by remember { mutableStateOf("") }
+  var saved by remember { mutableStateOf(false) }
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(
+      containerColor = MaterialTheme.colorScheme.surfaceVariant,
+    ),
+  ) {
+    Column(modifier = Modifier.padding(16.dp)) {
+      Text(
+        text = "Gemini API Key",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+      )
+
+      Spacer(modifier = Modifier.height(4.dp))
+
+      Text(
+        text = if (apiKeyConfigured) "API key saved" else "No API key configured",
+        style = MaterialTheme.typography.bodySmall,
+        color = if (apiKeyConfigured)
+          Color(0xFF4CAF50)
+        else
+          MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      OutlinedTextField(
+        value = keyText,
+        onValueChange = { keyText = it; saved = false },
+        label = { Text("Enter API key") },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      Button(
+        onClick = {
+          onSaveApiKey(keyText)
+          keyText = ""
+          saved = true
+        },
+        enabled = keyText.isNotBlank(),
+      ) {
+        Text("Save")
+      }
     }
   }
 }

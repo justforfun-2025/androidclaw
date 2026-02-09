@@ -1,5 +1,5 @@
 {
-  "name": "androidclaw-gateway",
+  "name": "openclaw",
   "version": "0.1.0",
   "private": true,
   "description": "Embedded Node.js gateway for AndroidClaw",

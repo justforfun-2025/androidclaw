@@ -12,6 +12,12 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.PowerManager
+import android.provider.Settings
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -25,6 +31,19 @@ class NodeEngineService : Service() {
     private const val TAG = "NodeEngine"
     private const val CHANNEL_ID = "androidclaw_gateway"
     private const val NOTIFICATION_ID = 1
+
+    // node::Start() can only be called once per process. This flag ensures
+    // that if the service is destroyed and recreated, we don't crash with SIGTRAP.
+    @Volatile
+    private var nodeAlreadyStarted = false
+
+    // Reference to the running node thread (survives service recreation)
+    @Volatile
+    private var nodeThreadRef: Thread? = null
+
+    // Process-level wake lock — must survive service destruction/recreation
+    @Volatile
+    private var wakeLockRef: PowerManager.WakeLock? = null
 
     fun start(context: Context) {
       context.startForegroundService(Intent(context, NodeEngineService::class.java))
@@ -48,6 +67,7 @@ class NodeEngineService : Service() {
     val nodeVersion: String? = null,
     val errorMessage: String? = null,
     val logs: List<String> = emptyList(),
+    val apiKeyConfigured: Boolean = false,
   )
 
   private val _state = MutableStateFlow(GatewayState())
@@ -77,6 +97,26 @@ class NodeEngineService : Service() {
     super.onCreate()
     createNotificationChannel()
     startForeground(NOTIFICATION_ID, buildNotification("Starting..."))
+
+    // Request battery optimization exemption so the app freezer won't suspend
+    // the process. Without this, Android 14+ freezes the process even with a
+    // foreground service and wakelock.
+    val pm = getSystemService(PowerManager::class.java)
+    if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+      val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = android.net.Uri.parse("package:$packageName")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(intent)
+    }
+
+    // Acquire a process-level partial wake lock to keep the CPU active.
+    if (wakeLockRef == null || wakeLockRef?.isHeld != true) {
+      val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AndroidClaw::NodeEngine")
+      wl.acquire()
+      wakeLockRef = wl
+    }
+
     startNodeRuntime()
   }
 
@@ -86,17 +126,80 @@ class NodeEngineService : Service() {
 
   override fun onDestroy() {
     super.onDestroy()
-    Log.i(TAG, "Service destroyed")
-    _state.value = _state.value.copy(status = Status.Stopped)
-    // Node.js thread will be killed when the process dies
+    Log.i(TAG, "Service destroyed (nodeAlreadyStarted=$nodeAlreadyStarted)")
+    // Don't set status to Stopped or release wakelock if Node is still running —
+    // the service may be recreated and we'll reconnect to the existing Node thread.
+    if (!nodeAlreadyStarted) {
+      _state.value = _state.value.copy(status = Status.Stopped)
+      wakeLockRef?.let { if (it.isHeld) it.release() }
+      wakeLockRef = null
+    }
     nodeThread = null
   }
 
+  private fun apiKeyFile(): File =
+    File(filesDir, ".openclaw/api-key")
+
+  fun hasApiKey(): Boolean {
+    val f = apiKeyFile()
+    return f.exists() && f.readText().trim().isNotEmpty()
+  }
+
+  fun saveApiKey(key: String) {
+    val f = apiKeyFile()
+    f.parentFile?.mkdirs()
+    f.writeText(key.trim())
+    _state.value = _state.value.copy(apiKeyConfigured = key.trim().isNotEmpty())
+  }
+
+  fun deleteApiKey() {
+    apiKeyFile().delete()
+    _state.value = _state.value.copy(apiKeyConfigured = false)
+  }
+
+  private fun bindToDefaultNetwork() {
+    val cm = getSystemService(ConnectivityManager::class.java)
+    val network = cm.activeNetwork
+    if (network != null) {
+      cm.bindProcessToNetwork(network)
+      appendLog("Bound process to active network")
+      return
+    }
+
+    // Network not available yet — register a callback to bind when it arrives
+    appendLog("Waiting for network...")
+    val request = NetworkRequest.Builder()
+      .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+      .build()
+    cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(net: Network) {
+        cm.bindProcessToNetwork(net)
+        appendLog("Bound process to network (via callback)")
+        cm.unregisterNetworkCallback(this)
+      }
+    })
+  }
+
   private fun startNodeRuntime() {
-    _state.value = _state.value.copy(status = Status.Starting)
+    _state.value = _state.value.copy(status = Status.Starting, apiKeyConfigured = hasApiKey())
+
+    // node::Start() can only be called once per process. If the service was
+    // destroyed and recreated, Node is still running on its background thread.
+    if (nodeAlreadyStarted) {
+      appendLog("Node.js already running (service recreated) — reconnecting")
+      nodeThread = nodeThreadRef
+      // Just re-poll to update status
+      startHealthPoller()
+      return
+    }
+
     appendLog("Preparing Node.js runtime...")
 
-    nodeThread = Thread({
+    // Bind the process to the default network so native sockets (Node.js)
+    // get proper routing. Without this, DNS and HTTPS fail on Android.
+    bindToDefaultNetwork()
+
+    val thread = Thread({
       try {
         // Copy assets/nodejs-project/ to filesDir/nodejs-project/ so Node.js can access them
         val nodeDir = copyNodeProjectToFiles()
@@ -112,6 +215,9 @@ class NodeEngineService : Service() {
         // Load native libraries
         System.loadLibrary("node")
         System.loadLibrary("native-lib")
+
+        // Mark as started BEFORE calling node::Start() — once entered, it can't be called again
+        nodeAlreadyStarted = true
 
         // Poll health endpoint to detect when server is ready
         startHealthPoller()
@@ -150,7 +256,9 @@ class NodeEngineService : Service() {
       }
     }, "nodejs-engine")
 
-    nodeThread?.start()
+    nodeThread = thread
+    nodeThreadRef = thread
+    thread.start()
   }
 
   /**
@@ -212,27 +320,24 @@ class NodeEngineService : Service() {
   private fun startHealthPoller() {
     healthPollThread = Thread({
       val port = _state.value.port
-      val url = URL("http://127.0.0.1:$port/health")
+      // The gateway is a WebSocket server — any HTTP response (even 404) means it's listening.
+      val url = URL("http://127.0.0.1:$port/")
       for (attempt in 1..30) {
         Thread.sleep(500)
         try {
           val conn = url.openConnection() as HttpURLConnection
           conn.connectTimeout = 1000
           conn.readTimeout = 1000
-          if (conn.responseCode == 200) {
-            val body = conn.inputStream.bufferedReader().readText()
-            conn.disconnect()
-            val health = json.decodeFromString<HealthResponse>(body)
-            appendLog("Gateway ready on port $port (Node ${health.node})")
-            _state.value = _state.value.copy(
-              status = Status.Running,
-              port = port,
-              nodeVersion = health.node,
-            )
-            updateNotification("Running on port $port")
-            return@Thread
-          }
+          val code = conn.responseCode
           conn.disconnect()
+          // Any response means the server is up
+          appendLog("Gateway ready on port $port (HTTP $code)")
+          _state.value = _state.value.copy(
+            status = Status.Running,
+            port = port,
+          )
+          updateNotification("Running on port $port")
+          return@Thread
         } catch (e: Exception) {
           Log.d(TAG, "Health poll attempt $attempt: ${e.javaClass.simpleName}: ${e.message}")
         }

@@ -10,6 +10,7 @@ local.properties
 
 # Node
 node_modules/
+package-lock.json
 app/src/main/assets/nodejs-project/node_modules/
 app/src/main/assets/nodejs-project/package-lock.json
 
