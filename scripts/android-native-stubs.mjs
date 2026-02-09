@@ -21,10 +21,123 @@ const STUB_MODULES = new Map([
     `module.exports = new Proxy({}, { get(_, k) { if (k === '__esModule') return false; throw new Error("node-llama-cpp is not available on Android"); } });`,
   ],
 
-  // --- Browser automation ---
+  // --- Browser automation (minimal CDP-over-WebSocket shim for extension relay) ---
   [
     "playwright-core",
-    `module.exports = { chromium: { launch() { throw new Error("playwright is not available on Android"); } }, devices: {} };`,
+    `const WebSocket = require("ws");
+const EventEmitter = require("events");
+const http = require("http");
+
+class CdpSession extends EventEmitter {
+  constructor(ws) { super(); this._ws = ws; this._id = 1; this._pending = new Map(); }
+  async send(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = this._id++;
+      this._pending.set(id, { resolve, reject });
+      this._ws.send(JSON.stringify({ id, method, params: params || {} }));
+      setTimeout(() => { if (this._pending.has(id)) { this._pending.delete(id); reject(new Error("CDP timeout: " + method)); } }, 30000);
+    });
+  }
+  _onMessage(msg) {
+    try {
+      const data = JSON.parse(msg);
+      if (data.id && this._pending.has(data.id)) {
+        const p = this._pending.get(data.id);
+        this._pending.delete(data.id);
+        if (data.error) p.reject(new Error(data.error.message || JSON.stringify(data.error)));
+        else p.resolve(data.result);
+      } else if (data.method) {
+        this.emit(data.method, data.params);
+      }
+    } catch (_) {}
+  }
+  async detach() {}
+}
+
+class CdpPage extends EventEmitter {
+  constructor(session, info) {
+    super();
+    this._session = session;
+    this._info = info;
+    this._ctx = null;
+  }
+  url() { return this._info.url || ""; }
+  async title() { return this._info.title || ""; }
+  async goto(url, opts) { await this._session.send("Page.navigate", { url }); }
+  async bringToFront() { await this._session.send("Page.bringToFront"); }
+  async close() {}
+  context() { return this._ctx; }
+}
+
+class CdpContext extends EventEmitter {
+  constructor(pages) { super(); this._pages = pages; pages.forEach(p => p._ctx = this); }
+  pages() { return this._pages; }
+  async newPage() { throw new Error("newPage not supported"); }
+  async newCDPSession(page) { return page._session; }
+}
+
+class CdpBrowser extends EventEmitter {
+  constructor(ws, session, ctxs) { super(); this._ws = ws; this._session = session; this._contexts = ctxs; }
+  contexts() { return this._contexts; }
+  async close() { this._ws.close(); }
+}
+
+async function fetchJson(url, timeout) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout }, (res) => {
+      let d = "";
+      res.on("data", c => d += c);
+      res.on("end", () => { try { resolve(JSON.parse(d)); } catch(e) { reject(e); } });
+    });
+    req.on("error", reject);
+    req.on("timeout", () => { req.destroy(); reject(new Error("timeout")); });
+  });
+}
+
+const chromium = {
+  async connectOverCDP(endpoint, opts) {
+    const timeout = (opts && opts.timeout) || 10000;
+    const headers = (opts && opts.headers) || {};
+
+    // Get target list from relay HTTP endpoint
+    let httpBase = endpoint.replace(/^ws/, "http").replace(/\\/cdp.*$/, "").replace(/\\/$/, "");
+    let targets = [];
+    try { targets = await fetchJson(httpBase + "/json/list", timeout); } catch(_) {}
+
+    // Connect WebSocket to /cdp endpoint
+    let wsUrl = endpoint;
+    if (!wsUrl.includes("/cdp")) {
+      wsUrl = endpoint.replace(/^http/, "ws").replace(/\\/$/, "") + "/cdp";
+    }
+    if (wsUrl.startsWith("http")) wsUrl = wsUrl.replace(/^http/, "ws");
+
+    const ws = await new Promise((resolve, reject) => {
+      const s = new WebSocket(wsUrl, { headers, handshakeTimeout: timeout });
+      s.on("open", () => resolve(s));
+      s.on("error", reject);
+      setTimeout(() => reject(new Error("WS connect timeout")), timeout);
+    });
+
+    const session = new CdpSession(ws);
+    ws.on("message", (msg) => session._onMessage(msg.toString()));
+    ws.on("close", () => browser.emit("disconnected"));
+
+    // Create page objects from targets
+    const pages = targets
+      .filter(t => t.type === "page")
+      .map(t => new CdpPage(session, t));
+
+    if (pages.length === 0) {
+      pages.push(new CdpPage(session, { url: "", title: "" }));
+    }
+
+    const ctx = new CdpContext(pages);
+    const browser = new CdpBrowser(ws, session, [ctx]);
+    return browser;
+  },
+  async launch() { throw new Error("playwright launch is not available on Android"); },
+};
+module.exports = { chromium, devices: {} };`,
   ],
 
   // --- File watcher (stub watch → inert EventEmitter) ---

@@ -100,7 +100,8 @@ process.env.OPENCLAW_CONFIG_PATH = path.join(stateDir, 'openclaw.json');
 process.env.OPENCLAW_SKIP_CHANNELS = '1';
 process.env.OPENCLAW_SKIP_CRON = '1';
 process.env.OPENCLAW_SKIP_CANVAS_HOST = '1';
-process.env.OPENCLAW_SKIP_BROWSER_CONTROL_SERVER = '1';
+// Browser control server enabled — needed for Kiwi Browser + Chrome extension
+// process.env.OPENCLAW_SKIP_BROWSER_CONTROL_SERVER = '1';
 process.env.OPENCLAW_SKIP_GMAIL_WATCHER = '1';
 
 // Disable onboarding wizard and update checks
