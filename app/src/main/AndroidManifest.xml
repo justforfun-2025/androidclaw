@@ -12,6 +12,7 @@
   <application
     android:allowBackup="false"
     android:label="AndroidClaw"
+    android:description="@string/app_description"
     android:supportsRtl="true"
     android:usesCleartextTraffic="true"
     android:theme="@style/Theme.AndroidClaw">

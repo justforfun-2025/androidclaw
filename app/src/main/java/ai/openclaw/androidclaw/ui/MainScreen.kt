@@ -67,7 +67,7 @@ fun MainScreen(
       Spacer(modifier = Modifier.height(8.dp))
 
       Text(
-        text = "Local Node.js Gateway",
+        text = "OpenClaw AI Gateway for Android",
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )

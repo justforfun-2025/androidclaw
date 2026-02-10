@@ -363,10 +363,10 @@ class NodeEngineService : Service() {
   private fun createNotificationChannel() {
     val channel = NotificationChannel(
       CHANNEL_ID,
-      "OpenClaw Gateway",
+      "OpenClaw AI Gateway",
       NotificationManager.IMPORTANCE_LOW,
     ).apply {
-      description = "Shows when the local gateway is running"
+      description = "Shows when the OpenClaw AI gateway is running"
     }
     val mgr = getSystemService(NotificationManager::class.java)
     mgr.createNotificationChannel(channel)
