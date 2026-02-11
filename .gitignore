@@ -1,25 +1,26 @@
 # Gradle
 .gradle/
 build/
-app/build/
-app/.cxx/
+app-nodejs-mobile/app/build/
+app-nodejs-mobile/app/.cxx/
 local.properties
 
 # IDE
 .idea/
+.kotlin/
 
 # Node
 node_modules/
 package-lock.json
-app/src/main/assets/nodejs-project/node_modules/
-app/src/main/assets/nodejs-project/package-lock.json
+app-nodejs-mobile/app/src/main/assets/nodejs-project/node_modules/
+app-nodejs-mobile/app/src/main/assets/nodejs-project/package-lock.json
 
 # Generated bundle
-app/src/main/assets/nodejs-project/gateway-bundle.js
+app-nodejs-mobile/app/src/main/assets/nodejs-project/gateway-bundle.js
 
 # nodejs-mobile prebuilt binaries (large, downloaded separately)
-app/libnode/bin/
-app/libnode/include/
+app-nodejs-mobile/app/libnode/bin/
+app-nodejs-mobile/app/libnode/include/
 
 # Upstream repo (separate clone)
 upstream/
