@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">AndroidClaw Proxy</string>
+  <string name="notification_channel_name">Proxy Service</string>
+  <string name="notification_title">AndroidClaw Proxy</string>
+  <string name="notification_text">HTTP proxy server running on port 18791</string>
+</resources>
